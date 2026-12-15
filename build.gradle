@@ -10,6 +10,21 @@ base {
 }
 
 repositories {
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = 'SlimefunHelperRelease'
+                url = 'https://github.com/SlimefunHelperDev/SlimefunHelper/releases/download'
+                patternLayout {
+                    artifact "v1.2.2/[module]-${project.minecraft_version}-1.2.2.5.[ext]"
+                }
+                metadataSources { artifact() }
+            }
+        }
+        filter {
+            includeVersion('com.github.m1919810', 'SlimefunHelper', '245779a')
+        }
+    }
     mavenCentral()
     maven {
         name = 'Fabric'

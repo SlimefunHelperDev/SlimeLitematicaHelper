@@ -43,15 +43,26 @@ import net.minecraft.world.RaycastContext;
 import net.minecraft.world.World;
 
 public final class LitematicaHelper extends BaseModule {
+    private boolean configReady;
+
     public final ModulePath root = makePath(Configs.SURVIVAL_CONFIG, "litematica-helper");
     public final ModulePath schematicModification = root.add("schematic-modification");
     public final FlagRef schematicModificationEnabled =
-            flagBuilder(schematicModification.addEnable()).build();
+            flagBuilder(schematicModification.addEnable())
+                    .updateListener(value -> refreshActiveStatus())
+                    .build();
     public final KeyBindRef schematicModificationToggleHotkey = toggleHotkey(
                     schematicModification.addHotkey(), new MultiKeyBind(), schematicModification.addEnable())
             .build();
     public final ModulePath containerFill = root.add("container-fill");
-    public final FlagRef containerFillEnabled = flagBuilder(containerFill.addEnable()).build();
+    public final FlagRef containerFillEnabled = flagBuilder(containerFill.addEnable())
+            .updateListener(value -> {
+                if (configReady && !value) {
+                    clearContainerState();
+                }
+                refreshActiveStatus();
+            })
+            .build();
     public final KeyBindRef containerFillToggleHotkey =
             toggleHotkey(containerFill.addHotkey(), new MultiKeyBind(), containerFill.addEnable()).build();
     public final KeyBindRef replaceHotkey = hotkey(schematicModification.add("replace-hotkey"), new MultiKeyBind())
@@ -70,14 +81,7 @@ public final class LitematicaHelper extends BaseModule {
 
     public LitematicaHelper() {
         super("LitematicaHelper");
-        schematicModificationEnabled.addUpdateListenerWithUpdate(
-                registerReason(value -> refreshActiveStatus(), REASON_UPDATE_LISTENER));
-        containerFillEnabled.addUpdateListenerWithUpdate(registerReason(value -> {
-            if (!value) {
-                clearContainerState();
-            }
-            refreshActiveStatus();
-        }, REASON_UPDATE_LISTENER));
+        configReady = true;
         refreshActiveStatus();
     }
 
@@ -341,6 +345,9 @@ public final class LitematicaHelper extends BaseModule {
     }
 
     private void refreshActiveStatus() {
+        if (!configReady) {
+            return;
+        }
         updateActiveStatus(schematicModificationEnabled.get() || containerFillEnabled.get());
     }
 
