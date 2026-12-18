@@ -47,6 +47,45 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
     modImplementation "com.github.m1919810:SlimefunHelper:${project.slimefunhelper_version}"
+
+    // Dev runtime only (runClient): local Litematica + MaLiLib jars, skipped when absent (e.g. CI).
+    def localModsDir = file('../../slimefunhelper-1.21.11/run/mods')
+    // Copied to ASCII-only names: the source names contain CJK prefixes that break the launch classpath.
+    def localRuntimeModsDir = layout.buildDirectory.dir('local-runtime-mods').get().asFile
+    def localRuntimeMods = []
+    if (localModsDir.exists()) {
+        localModsDir.listFiles().findAll { it.isFile() && it.name ==~ /.*(litematica|malilib)-fabric-.*\.jar/ }.each { source ->
+            def target = new File(localRuntimeModsDir, source.name.replaceFirst(/^.*?(?=(litematica|malilib)-fabric-)/, ''))
+            if (!target.exists() || target.length() != source.length()) {
+                localRuntimeModsDir.mkdirs()
+                java.nio.file.Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+            localRuntimeMods << target
+            // Loom does not unpack jar-in-jar from file dependencies: extract the nested conditional-mixin.
+            new java.util.zip.ZipFile(target).withCloseable { zip ->
+                zip.entries().findAll { it.name ==~ /META-INF\/jars\/conditional-mixin-.*\.jar/ }.each { entry ->
+                    def nested = new File(localRuntimeModsDir, entry.name.substring(entry.name.lastIndexOf('/') + 1))
+                    if (!nested.exists()) {
+                        zip.getInputStream(entry).withCloseable { input -> java.nio.file.Files.copy(input, nested.toPath()) }
+                    }
+                    if (!localRuntimeMods.contains(nested)) {
+                        localRuntimeMods << nested
+                    }
+                }
+            }
+        }
+    }
+    if (!localRuntimeMods.isEmpty()) {
+        modLocalRuntime files(localRuntimeMods)
+    }
+}
+
+loom {
+    runs {
+        client {
+            vmArg '-Dlitematicahelper.preloadMixinTargets=true'
+        }
+    }
 }
 
 processResources {

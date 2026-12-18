@@ -16,11 +16,15 @@ import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
 import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.utils.HotKeyUtils;
+import me.matl114.hacks.utils.config.WrapColor;
 import me.matl114.hacks.utils.render.RenderCollectors;
 import me.matl114.hooks.LitematicaHooks;
+import me.matl114.litematicahelper.validation.SchematicValidation;
 import me.matl114.managers.Configs;
 import me.matl114.managers.config.FlagRef;
+import me.matl114.managers.config.IntRef;
 import me.matl114.managers.config.KeyBindRef;
+import me.matl114.managers.config.NBTRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.matl114.hacks.utils.RenderUtils;
 import me.matl114.utils.render.RenderCollector;
@@ -28,12 +32,14 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.fluid.Fluids;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.s2c.play.InventoryS2CPacket;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
@@ -76,12 +82,50 @@ public final class LitematicaHelper extends BaseModule {
     public final FlagRef ignoreAmount =
             flagBuilder(containerFill.add("ignore-amount")).defaultValue(false).build();
 
+    public final ModulePath schematicValidation = root.add("schematic-validation");
+    public final FlagRef fuzzyMatch =
+            flagBuilder(schematicValidation.add("fuzzy-match"))
+                    .defaultValue(false)
+                    .updateListener(value -> {
+                        if (configReady) {
+                            SchematicValidation.setFuzzyMatchEnabled(value);
+                            refreshActiveStatus();
+                        }
+                    })
+                    .build();
+    public final FlagRef highlightUnfilled =
+            flagBuilder(schematicValidation.add("highlight-unfilled"))
+                    .defaultValue(false)
+                    .updateListener(value -> {
+                        if (configReady && !value) {
+                            clearUnfilledHighlight();
+                        }
+                        refreshActiveStatus();
+                    })
+                    .build();
+    public final NBTRef<WrapColor> highlightUnfilledColor = builder(
+                    schematicValidation.add("highlight-unfilled-color"), WrapColor.class)
+            .defaultValue(new WrapColor(Formatting.RED))
+            .build();
+    public final IntRef highlightUnfilledRadius = builder(
+                    schematicValidation.add("highlight-unfilled-radius"), IntRef.TYPE)
+            .defaultValue(16)
+            .validator(Configs.intRange(4, 64))
+            .build();
+
+    private static final int UNFILLED_SCAN_INTERVAL_TICKS = 10;
+    private static final int MAX_UNFILLED_RENDER_BLOCKS = 10_000;
+    private final RenderCollector<Box> unfilledOutlineCollector = RenderCollectors.createOutlineCollector();
+    private final RenderCollector<Box> unfilledFaceCollector = RenderCollectors.createFaceCollector();
+    private int unfilledScanCooldown;
+
     private final Map<Block, List<ItemStack>> containerTemplates = new HashMap<>();
     private long fillRequestGeneration;
 
     public LitematicaHelper() {
         super("LitematicaHelper");
         configReady = true;
+        SchematicValidation.setFuzzyMatchEnabled(fuzzyMatch.get());
         refreshActiveStatus();
     }
 
@@ -92,12 +136,13 @@ public final class LitematicaHelper extends BaseModule {
         registerListener(RenderListener.getRender3DEvent(), this::render3D);
         registerListener(Listener.getItemUseAction(), this::useItem);
         registerListener(Listener.getPostOpenHandledScreen(), this::onOpenHandledScreen);
-        registerListener(Listener.getServerLeavePoint(), this::clearContainerState);
+        registerListener(Listener.getServerLeavePoint(), this::onServerLeave);
     }
 
     private final RenderCollector<Box> boxCollector = RenderCollectors.createBoxCollector(true, false, false);
 
     private void updateRenderCollector() {
+        updateUnfilledHighlight();
         boxCollector.clear();
         if (checkNull() || !schematicModificationEnabled.get() || !replaceHotkey.get().isAllPressed()) {
             return;
@@ -121,14 +166,18 @@ public final class LitematicaHelper extends BaseModule {
     }
 
     private void render3D(Event<Render3D> event) {
-        if (checkNull() || !schematicModificationEnabled.get()) {
-            return;
-        }
+        if (checkNull()) return;
 
         Render3D render = event.context();
         RenderUtils.startDrawVirtual(render.stack());
         try {
-            boxCollector.render3D(render.stack(), render.partialTicks());
+            if (highlightUnfilled.get()) {
+                unfilledFaceCollector.render3D(render.stack(), render.partialTicks());
+                unfilledOutlineCollector.render3D(render.stack(), render.partialTicks());
+            }
+            if (schematicModificationEnabled.get()) {
+                boxCollector.render3D(render.stack(), render.partialTicks());
+            }
         } finally {
             RenderUtils.stopDrawVirtual(render.stack());
         }
@@ -344,11 +393,72 @@ public final class LitematicaHelper extends BaseModule {
         fillRequestGeneration++;
     }
 
+    private void onServerLeave() {
+        clearContainerState();
+        clearUnfilledHighlight();
+    }
+
+    private void clearUnfilledHighlight() {
+        unfilledOutlineCollector.clear();
+        unfilledFaceCollector.clear();
+        unfilledScanCooldown = 0;
+    }
+
+    private void updateUnfilledHighlight() {
+        if (checkNull() || !highlightUnfilled.get()) {
+            clearUnfilledHighlight();
+            return;
+        }
+
+        if (unfilledScanCooldown-- > 0) return;
+        unfilledScanCooldown = UNFILLED_SCAN_INTERVAL_TICKS - 1;
+        unfilledOutlineCollector.clear();
+        unfilledFaceCollector.clear();
+
+        World schematicWorld = LitematicaHooks.getInstance().getSchematicWorld();
+        if (schematicWorld == null) return;
+
+        int radius = highlightUnfilledRadius.get();
+        BlockPos center = mc.player.getBlockPos();
+        int minY = Math.max(center.getY() - radius, mc.world.getBottomY());
+        int maxY = Math.min(center.getY() + radius, mc.world.getTopYInclusive());
+        int outlineColor = highlightUnfilledColor.get().withAlpha(128);
+        int faceColor = highlightUnfilledColor.get().withAlpha(64);
+        int count = 0;
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+
+        for (int x = center.getX() - radius; x <= center.getX() + radius; x++) {
+            for (int z = center.getZ() - radius; z <= center.getZ() + radius; z++) {
+                if (!mc.world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = minY; y <= maxY; y++) {
+                    pos.set(x, y, z);
+                    BlockState expected = schematicWorld.getBlockState(pos);
+                    if (expected.isAir()) continue;
+                    if (!LitematicaHooks.getInstance().isPositionWithinRange(pos)) continue;
+                    BlockState found = mc.world.getBlockState(pos);
+                    if (!isUnfilled(found) || SchematicValidation.matches(expected, found)) continue;
+
+                    Box box = new Box(pos.toImmutable());
+                    unfilledFaceCollector.submit(box, faceColor);
+                    unfilledOutlineCollector.submit(box, outlineColor);
+                    if (++count >= MAX_UNFILLED_RENDER_BLOCKS) return;
+                }
+            }
+        }
+    }
+
+    private static boolean isUnfilled(BlockState state) {
+        return state.isAir() || state.getFluidState().isOf(Fluids.WATER) || state.isReplaceable();
+    }
+
     private void refreshActiveStatus() {
         if (!configReady) {
             return;
         }
-        updateActiveStatus(schematicModificationEnabled.get() || containerFillEnabled.get());
+        updateActiveStatus(schematicModificationEnabled.get()
+                || containerFillEnabled.get()
+                || fuzzyMatch.get()
+                || highlightUnfilled.get());
     }
 
     private void useItem(Event<HitResult> event) {
@@ -405,7 +515,7 @@ public final class LitematicaHelper extends BaseModule {
                 mc.player.setStackInHand(Hand.OFF_HAND, mainHandStack);
             }
 
-            return SchematicUtils.replaceBlocksKeepingProperties(mc);
+            return SchematicValidation.callWithLayerRangeBypass(() -> SchematicUtils.replaceBlocksKeepingProperties(mc));
         } catch (RuntimeException | LinkageError exception) {
             return false;
         } finally {

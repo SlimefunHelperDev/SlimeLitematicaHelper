@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "me.matl114.litematicahelper.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "client": [
+    "SchematicVerifierMixin",
+    "ChunkRendererSchematicVboMixin",
+    "SchematicUtilsMixin"
+  ]
+}

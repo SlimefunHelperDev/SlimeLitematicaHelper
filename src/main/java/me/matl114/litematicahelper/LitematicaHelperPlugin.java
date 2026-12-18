@@ -26,7 +26,29 @@ public final class LitematicaHelperPlugin implements SlimefunHelperPlugin {
     }
 
     @Override
-    public void postInitialize() {}
+    public void postInitialize() {
+        if (Boolean.getBoolean("litematicahelper.preloadMixinTargets")) {
+            preloadMixinTargets();
+        }
+    }
+
+    /** Dev check (set by runClient): load every mixin target now so injection errors surface at startup. */
+    private static void preloadMixinTargets() {
+        String[] targets = {
+            "fi.dy.masa.litematica.schematic.verifier.SchematicVerifier",
+            "fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo",
+            "fi.dy.masa.litematica.util.SchematicUtils"
+        };
+        ClassLoader loader = LitematicaHelperPlugin.class.getClassLoader();
+        for (String target : targets) {
+            try {
+                Class.forName(target, false, loader);
+                System.out.println("[LitematicaHelper] Mixin target loaded: " + target);
+            } catch (Throwable throwable) {
+                throw new IllegalStateException("Failed to load mixin target " + target, throwable);
+            }
+        }
+    }
 
     @Override
     public String getPluginId() {

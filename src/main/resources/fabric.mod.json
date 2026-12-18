@@ -8,6 +8,7 @@
     "matl114"
   ],
   "environment": "client",
+  "mixins": ["litematicahelper.mixins.json"],
   "entrypoints": {
     "slimefunhelper": [
       "me.matl114.litematicahelper.LitematicaHelperPlugin"

@@ -10,8 +10,13 @@
   "litematica-helper.container-fill.auto-close": "填充成功后自动关闭容器",
   "litematica-helper.container-fill.ignore-amount": "忽略模板物品数量",
   "litematica-helper.container-fill.template-saved": "容器模板已保存",
+  "litematica-helper.schematic-validation.fuzzy-match": "模糊匹配（同类方块且状态属性相同视为一致）",
+  "litematica-helper.schematic-validation.highlight-unfilled": "高亮未填充方块",
+  "litematica-helper.schematic-validation.highlight-unfilled-color": "未填充高亮颜色",
+  "litematica-helper.schematic-validation.highlight-unfilled-radius": "未填充高亮扫描半径",
   "config.index.litematica-helper": "投影助手",
   "config.index.litematica-helper.schematic-modification": "投影修改",
   "config.index.litematica-helper.container-fill": "容器填充",
+  "config.index.litematica-helper.schematic-validation": "投影校验",
   "widget.click-gui.module-name.Survival.LitematicaHelper": "投影助手"
 }
